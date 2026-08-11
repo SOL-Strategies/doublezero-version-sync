@@ -108,7 +108,7 @@ Legacy `active` and `passive` keypair paths remain supported for compatibility. 
 
 ### Prerequisites
 
-- Go 1.25 or later
+- Go 1.26.5 or later
 - Make
 
 ### Local Development
