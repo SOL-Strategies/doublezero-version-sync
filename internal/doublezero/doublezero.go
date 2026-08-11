@@ -298,17 +298,16 @@ func (dz *DoubleZero) resolveActiveIdentityFromVoteAccount(localIdentity string)
 		return fmt.Errorf("failed to resolve active identity from vote account %s: %w", dz.validatorConfig.VoteAccountPublicKey, err)
 	}
 
-	allAccounts := make([]rpc.VoteAccount, 0, len(accounts.Current)+len(accounts.Delinquent))
-	allAccounts = append(allAccounts, accounts.Current...)
-	allAccounts = append(allAccounts, accounts.Delinquent...)
 	matches := make([]rpc.VoteAccount, 0, 1)
 	dz.localIdentityVotes = false
-	for _, account := range allAccounts {
-		if account.VotePubkey == dz.validatorConfig.VoteAccountPublicKey {
-			matches = append(matches, account)
-		}
-		if account.NodePubkey == localIdentity {
-			dz.localIdentityVotes = true
+	for _, accountSet := range [][]rpc.VoteAccount{accounts.Current, accounts.Delinquent} {
+		for _, account := range accountSet {
+			if account.VotePubkey == dz.validatorConfig.VoteAccountPublicKey {
+				matches = append(matches, account)
+			}
+			if account.NodePubkey == localIdentity {
+				dz.localIdentityVotes = true
+			}
 		}
 	}
 
