@@ -4,10 +4,9 @@ log:
 
 validator:
   enabled_when_active: true # optional, default: false - sync only allowed when validator is passive
-  rpc_url: http://localhost:8899 # optional, default: http://localhost:8899
-  identities:
-    active: ./local-test/active-identity.json # required - path to validator active identity keyfile
-    passive: ./local-test/passive-identity.json # required - path to validator passive identity
+  rpc_url: http://localhost:8899 # optional; omit to disable validator role checks
+  # preferred: resolve the active validator identity from this vote account via getVoteAccounts
+  vote_account_pubkey: 8RbyED263o86187rAHC4xJNBVJnFpMow25erXsGK2m6k
 
 cluster:
   name: mainnet-beta # one of mainnet-beta|testnet

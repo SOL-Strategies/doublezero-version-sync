@@ -45,10 +45,15 @@ log:
 
 validator:
   enabled_when_active: false     # optional, default: false - sync only when validator is passive
-  rpc_url: http://localhost:8899 # optional, default: http://localhost:8899
-  identities:
-    active: /path/to/active-identity.json   # required - path to validator active identity keyfile
-    passive: /path/to/passive-identity.json # required - path to validator passive identity
+  rpc_url: http://localhost:8899 # optional; omit to disable validator role checks
+
+  # Preferred: resolve the active validator identity from this vote account via getVoteAccounts.
+  # Both current and delinquent vote accounts are considered.
+  vote_account_pubkey: <VOTE_ACCOUNT_PUBKEY>
+
+  # Optional explicit passive identity. Public keys avoid reading private key material.
+  # identities:
+  #   passive_pubkey: <PASSIVE_IDENTITY_PUBKEY>
 
 cluster:
   name: mainnet-beta # one of mainnet-beta|testnet
@@ -78,6 +83,27 @@ sync:
     # ...
 ```
 
+When `validator.rpc_url` is configured, exactly one active identity source must be configured:
+
+- `validator.vote_account_pubkey` (preferred) dynamically resolves the active identity from the network.
+- `validator.identities.active_pubkey` uses a configured identity public key directly.
+- `validator.identities.active` is the legacy path to an active identity keypair file.
+
+The passive identity is optional. Configure at most one of `validator.identities.passive_pubkey` or the legacy `validator.identities.passive` keypair path. In vote-account mode, a local non-active identity without any vote account is considered passive. A local identity voting for another account is unknown and syncing is refused. In static active-key mode without an explicit passive identity, any non-active identity is considered passive. When an explicit passive identity is configured, any identity matching neither active nor passive is unknown.
+
+A static, file-free configuration is also supported:
+
+```yaml
+validator:
+  enabled_when_active: false
+  rpc_url: http://localhost:8899
+  identities:
+    active_pubkey: <ACTIVE_IDENTITY_PUBKEY>
+    passive_pubkey: <PASSIVE_IDENTITY_PUBKEY>
+```
+
+Legacy `active` and `passive` keypair paths remain supported for compatibility. The application warns at startup when either is configured and recommends the equivalent public-key or vote-account configuration.
+
 ## Development
 
 ### Prerequisites
@@ -105,4 +131,3 @@ make clean
 ## License
 
 This project is licensed under the MIT License - see the LICENSE file for details.
-

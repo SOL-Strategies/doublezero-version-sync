@@ -61,7 +61,7 @@ func NewFromConfigFile(configFile string) (*Config, error) {
 // LoadFromFile loads configuration from file into the struct
 func (c *Config) LoadFromFile(filePath string) error {
 	k := koanf.New(".")
-	
+
 	// Resolve config file path to absolute
 	resolvedConfigPath, err := ResolvePath(filePath, "")
 	if err != nil {
@@ -87,24 +87,24 @@ func (c *Config) LoadFromFile(filePath string) error {
 
 // Initialize processes and validates the loaded configuration
 func (c *Config) Initialize() error {
-	// Load validator identities if RPC URL is configured (identity files are required if RPC URL is set)
-	if c.Validator.RPCURL != "" {
-		if c.Validator.Identities.ActiveKeyPairFile == "" || c.Validator.Identities.PassiveKeyPairFile == "" {
-			return fmt.Errorf("validator.rpc_url is configured but validator.identities.active and validator.identities.passive must be provided")
-		}
-		if err := c.Validator.Identities.Load(); err != nil {
-			return fmt.Errorf("failed to load validator identities: %w", err)
-		}
-	}
-
 	// Resolve paths to absolute paths
 	if err := c.resolvePaths(); err != nil {
 		return err
 	}
 
-	// validate configuration
+	// Validate source selection before opening any configured keypair files.
 	if err := c.validate(); err != nil {
 		return err
+	}
+
+	if c.Validator.RPCURL != "" {
+		if err := c.Validator.Identities.Load(); err != nil {
+			return fmt.Errorf("failed to load validator identities: %w", err)
+		}
+		// Validate again so public keys derived from legacy keypairs can be compared.
+		if err := c.Validator.Validate(); err != nil {
+			return err
+		}
 	}
 
 	return nil

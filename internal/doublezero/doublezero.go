@@ -39,6 +39,9 @@ type DoubleZero struct {
 	validatorConfig    config.Validator
 	doubleZeroConfig   config.DoubleZero
 	validatorRPCClient *rpc.Client
+	activeIdentityPK   string
+	passiveIdentityPK  string
+	localIdentityVotes bool
 	bin                string
 }
 
@@ -60,16 +63,19 @@ func New(opts Options) (dz *DoubleZero, err error) {
 		State: State{
 			Cluster: opts.Cluster,
 		},
-		syncConfig:       opts.SyncConfig,
-		logger:           log.WithPrefix("doublezero"),
-		validatorConfig:  opts.ValidatorConfig,
-		doubleZeroConfig: opts.DoubleZeroConfig,
-		versionSource:    versionsource.New(opts.Cluster),
-		bin:              bin,
+		syncConfig:        opts.SyncConfig,
+		logger:            log.WithPrefix("doublezero"),
+		validatorConfig:   opts.ValidatorConfig,
+		doubleZeroConfig:  opts.DoubleZeroConfig,
+		versionSource:     versionsource.New(opts.Cluster),
+		activeIdentityPK:  opts.ValidatorConfig.Identities.ActiveIdentityPublicKey(),
+		passiveIdentityPK: opts.ValidatorConfig.Identities.PassiveIdentityPublicKey(),
+		bin:               bin,
 	}
+	dz.warnLegacyIdentityKeyfiles()
 
-	// Set up RPC client if validator is configured (both RPC URL and identity keypairs must be loaded)
-	if opts.ValidatorConfig.RPCURL != "" && opts.ValidatorConfig.Identities.ActiveKeyPair != nil && opts.ValidatorConfig.Identities.PassiveKeyPair != nil {
+	// Identity sources are validated during configuration initialization.
+	if opts.ValidatorConfig.RPCURL != "" {
 		dz.validatorRPCClient = rpc.NewClient(opts.ValidatorConfig.RPCURL)
 	}
 
@@ -82,6 +88,21 @@ func New(opts Options) (dz *DoubleZero, err error) {
 	}
 
 	return dz, nil
+}
+
+func (dz *DoubleZero) warnLegacyIdentityKeyfiles() {
+	if dz.validatorConfig.Identities.ActiveKeyPairFile != "" {
+		dz.logger.Warn(
+			"legacy active identity keypair file configured; consider validator.vote_account_pubkey or validator.identities.active_pubkey to avoid reading private key material",
+			"config", "validator.identities.active",
+		)
+	}
+	if dz.validatorConfig.Identities.PassiveKeyPairFile != "" {
+		dz.logger.Warn(
+			"legacy passive identity keypair file configured; consider validator.identities.passive_pubkey to avoid reading private key material",
+			"config", "validator.identities.passive",
+		)
+	}
 }
 
 // SyncVersion syncs the DoubleZero version
@@ -220,15 +241,18 @@ func (dz *DoubleZero) checkValidatorIdentity(logger *log.Logger) error {
 		return fmt.Errorf("failed to get validator identity: %w", err)
 	}
 
-	activeIdentityPK := dz.validatorConfig.Identities.ActiveKeyPair.PublicKey().String()
-	passiveIdentityPK := dz.validatorConfig.Identities.PassiveKeyPair.PublicKey().String()
-	isActive := dz.isValidatorActive(validatorIdentity, activeIdentityPK)
-	isPassive := dz.isValidatorPassive(validatorIdentity, passiveIdentityPK)
-	isUnknown := dz.isValidatorUnknown(validatorIdentity, activeIdentityPK, passiveIdentityPK)
+	if dz.validatorConfig.VoteAccountPublicKey != "" {
+		if err := dz.resolveActiveIdentityFromVoteAccount(validatorIdentity); err != nil {
+			return err
+		}
+	}
+
+	isActive := dz.isValidatorActive(validatorIdentity)
+	isPassive := dz.isValidatorPassive(validatorIdentity)
 
 	// Check if validator is running with unknown identity
-	if isUnknown {
-		return fmt.Errorf("validator identity %s does not match configured active (%s) or passive (%s) identities", validatorIdentity, activeIdentityPK, passiveIdentityPK)
+	if !isActive && !isPassive {
+		return fmt.Errorf("validator identity %s is neither the active identity %s nor an allowed passive identity", validatorIdentity, dz.activeIdentityPK)
 	}
 	// Check if validator is running as active identity and enabled_when_active is false - sync not allowed
 	if isActive && !dz.validatorConfig.EnabledWhenActive {
@@ -253,16 +277,51 @@ func (dz *DoubleZero) checkValidatorIdentity(logger *log.Logger) error {
 }
 
 // isValidatorActive returns true if the validator is running as the active identity
-func (dz *DoubleZero) isValidatorActive(validatorIdentity, activeIdentityPK string) bool {
-	return validatorIdentity == activeIdentityPK
+func (dz *DoubleZero) isValidatorActive(validatorIdentity string) bool {
+	return dz.activeIdentityPK != "" && validatorIdentity == dz.activeIdentityPK
 }
 
 // isValidatorPassive returns true if the validator is running as the passive identity
-func (dz *DoubleZero) isValidatorPassive(validatorIdentity, passiveIdentityPK string) bool {
-	return validatorIdentity == passiveIdentityPK
+func (dz *DoubleZero) isValidatorPassive(validatorIdentity string) bool {
+	if validatorIdentity == "" || dz.isValidatorActive(validatorIdentity) {
+		return false
+	}
+	if dz.passiveIdentityPK != "" {
+		return validatorIdentity == dz.passiveIdentityPK
+	}
+	return !dz.localIdentityVotes
 }
 
-// isValidatorUnknown returns true if the validator is running with an unknown identity
-func (dz *DoubleZero) isValidatorUnknown(validatorIdentity, activeIdentityPK, passiveIdentityPK string) bool {
-	return validatorIdentity != activeIdentityPK && validatorIdentity != passiveIdentityPK
+func (dz *DoubleZero) resolveActiveIdentityFromVoteAccount(localIdentity string) error {
+	accounts, err := dz.validatorRPCClient.GetVoteAccounts()
+	if err != nil {
+		return fmt.Errorf("failed to resolve active identity from vote account %s: %w", dz.validatorConfig.VoteAccountPublicKey, err)
+	}
+
+	allAccounts := make([]rpc.VoteAccount, 0, len(accounts.Current)+len(accounts.Delinquent))
+	allAccounts = append(allAccounts, accounts.Current...)
+	allAccounts = append(allAccounts, accounts.Delinquent...)
+	matches := make([]rpc.VoteAccount, 0, 1)
+	dz.localIdentityVotes = false
+	for _, account := range allAccounts {
+		if account.VotePubkey == dz.validatorConfig.VoteAccountPublicKey {
+			matches = append(matches, account)
+		}
+		if account.NodePubkey == localIdentity {
+			dz.localIdentityVotes = true
+		}
+	}
+
+	if len(matches) == 0 {
+		return fmt.Errorf("vote account %s was not found in current or delinquent vote accounts", dz.validatorConfig.VoteAccountPublicKey)
+	}
+	if len(matches) > 1 {
+		return fmt.Errorf("vote account %s appeared multiple times in current or delinquent vote accounts", dz.validatorConfig.VoteAccountPublicKey)
+	}
+
+	dz.activeIdentityPK = matches[0].NodePubkey
+	if dz.passiveIdentityPK != "" && dz.activeIdentityPK == dz.passiveIdentityPK {
+		return fmt.Errorf("resolved active identity %s matches the configured passive identity", dz.activeIdentityPK)
+	}
+	return nil
 }

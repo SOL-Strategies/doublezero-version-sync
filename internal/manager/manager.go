@@ -40,7 +40,9 @@ func NewFromConfig(cfg *config.Config) (m *Manager, err error) {
 		"config", cfg,
 		"doublezero_bin", cfg.DoubleZero.Bin,
 		"validator_rpc_url", cfg.Validator.RPCURL,
-		"validator_has_identities", cfg.Validator.Identities.ActiveKeyPair != nil && cfg.Validator.Identities.PassiveKeyPair != nil)
+		"validator_role_check_enabled", cfg.Validator.RPCURL != "",
+		"validator_vote_account_pubkey", cfg.Validator.VoteAccountPublicKey,
+		"validator_uses_legacy_keypairs", cfg.Validator.Identities.ActiveKeyPairFile != "" || cfg.Validator.Identities.PassiveKeyPairFile != "")
 	return m, nil
 }
 

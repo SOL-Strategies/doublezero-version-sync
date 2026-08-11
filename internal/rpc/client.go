@@ -33,6 +33,18 @@ type RPCError struct {
 	Message string `json:"message"`
 }
 
+// VoteAccount contains the vote-account to validator-identity association.
+type VoteAccount struct {
+	VotePubkey string `json:"votePubkey"`
+	NodePubkey string `json:"nodePubkey"`
+}
+
+// VoteAccounts contains current and delinquent vote accounts.
+type VoteAccounts struct {
+	Current    []VoteAccount `json:"current"`
+	Delinquent []VoteAccount `json:"delinquent"`
+}
+
 // Client represents an RPC client for communicating with the validator
 type Client struct {
 	url    string
@@ -117,6 +129,36 @@ func (c *Client) getIdentity(ctx context.Context) (string, error) {
 	return identity, nil
 }
 
+// getVoteAccounts gets current and delinquent vote accounts used for identity discovery.
+func (c *Client) getVoteAccounts(ctx context.Context) (*VoteAccounts, error) {
+	resp, err := c.makeRPCCall(ctx, "getVoteAccounts", []interface{}{
+		map[string]interface{}{
+			"commitment":              "finalized",
+			"keepUnstakedDelinquents": true,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get vote accounts: %w", err)
+	}
+
+	encoded, err := json.Marshal(resp.Result)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode vote accounts response: %w", err)
+	}
+
+	var accounts VoteAccounts
+	if err := json.Unmarshal(encoded, &accounts); err != nil {
+		return nil, fmt.Errorf("invalid vote accounts response: %w", err)
+	}
+	for _, account := range append(accounts.Current, accounts.Delinquent...) {
+		if account.VotePubkey == "" || account.NodePubkey == "" {
+			return nil, fmt.Errorf("invalid vote account: votePubkey and nodePubkey are required")
+		}
+	}
+
+	return &accounts, nil
+}
+
 // GetIdentity gets the validator's identity public key (public method)
 func (c *Client) GetIdentity() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -124,3 +166,9 @@ func (c *Client) GetIdentity() (string, error) {
 	return c.getIdentity(ctx)
 }
 
+// GetVoteAccounts gets current and delinquent vote accounts.
+func (c *Client) GetVoteAccounts() (*VoteAccounts, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return c.getVoteAccounts(ctx)
+}
